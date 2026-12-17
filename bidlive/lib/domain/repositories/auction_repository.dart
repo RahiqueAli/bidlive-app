@@ -21,9 +21,11 @@ abstract class AuctionRepository {
   Future<Either<Failure, void>> cancelAuction(String auctionId);
   Future<Either<Failure, void>> restartAuction(String auctionId, Duration newDuration);
   Future<Either<Failure, void>> placeBid(String auctionId, double amount);
+  Future<Either<Failure, void>> buyNow(String auctionId);
   Future<Either<Failure, void>> setAutoBid(String auctionId, double maxAmount);
   Future<Either<Failure, void>> addToWatchlist(String auctionId);
   Future<Either<Failure, void>> removeFromWatchlist(String auctionId);
+  Future<bool> isInWatchlist(String auctionId);
   Future<Either<Failure, List<AuctionEntity>>> getWatchlist();
   Stream<List<AuctionEntity>> getUserBidAuctions(String userId);
   Stream<List<AuctionEntity>> getSellerAuctions(String sellerId);

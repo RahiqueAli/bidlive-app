@@ -1,5 +1,6 @@
 // lib/data/repositories/auction_repository_impl.dart
 
+import 'dart:async';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -239,20 +240,40 @@ class AuctionRepositoryImpl implements AuctionRepository {
       final uid = _auth.currentUser?.uid;
       if (uid == null) return const Left(AuthFailure('Not authenticated'));
 
-      // Get user display name for bid record
+      // Get user display name and balance
       final userDoc = await _firestore
           .collection(AppConstants.usersCollection)
           .doc(uid)
           .get();
-      final userName = userDoc['name'] as String? ?? 'Anonymous';
+      final userName = userDoc.data()?['name'] as String? ?? 'Anonymous';
+      final walletBalance = (userDoc.data()?['walletBalance'] ?? 0.0).toDouble();
+      if (walletBalance < amount) {
+        return const Left(BidFailure('Insufficient wallet balance'));
+      }
       final maskedName = _maskName(userName);
+
+      String auctionTitle = 'Auction';
+      String? previousBidderId;
 
       // Use Firestore transaction for atomic bid placement
       await _firestore.runTransaction((transaction) async {
         final auctionDoc =
             await transaction.get(_auctions.doc(auctionId));
+        final data = auctionDoc.data() as Map<String, dynamic>?;
+        if (!auctionDoc.exists || data == null) {
+          throw Exception('Auction not found');
+        }
+        if (data['status'] != 'live') {
+          throw Exception('This auction is no longer live');
+        }
+        if (data['sellerId'] == uid) {
+          throw Exception('You cannot bid on your own auction');
+        }
+
         final currentBid =
-            (auctionDoc['currentBid'] as num).toDouble();
+            (data['currentBid'] as num?)?.toDouble() ?? 0.0;
+        previousBidderId = data['currentBidderId'] as String?;
+        auctionTitle = data['title'] as String? ?? 'Auction';
 
         if (amount <= currentBid) {
           throw Exception(
@@ -271,6 +292,9 @@ class AuctionRepositoryImpl implements AuctionRepository {
           'amount': amount,
           'timestamp': FieldValue.serverTimestamp(),
           'isAutoBid': false,
+          'processedByClient': true,
+          'previousBid': currentBid,
+          'previousBidderId': previousBidderId,
         });
 
         transaction.update(_auctions.doc(auctionId), {
@@ -278,13 +302,11 @@ class AuctionRepositoryImpl implements AuctionRepository {
           'currentBidderId': uid,
           'currentBidderName': maskedName,
           'bidCount': FieldValue.increment(1),
+          'bidderIds': FieldValue.arrayUnion([uid]),
         });
       });
 
-      // Create a notification for the bidder
-      final auctionDoc = await _auctions.doc(auctionId).get();
-      final auctionTitle = auctionDoc['title'] as String? ?? 'Auction';
-
+      // Create confirmation notification for the bidder
       await _firestore.collection('notifications').add({
         'userId': uid,
         'type': 'NotificationType.newAuction',
@@ -294,6 +316,127 @@ class AuctionRepositoryImpl implements AuctionRepository {
         'isRead': false,
         'relatedAuctionId': auctionId,
       });
+
+      // Notify previous highest bidder if outbid
+      if (previousBidderId != null && previousBidderId != uid) {
+        await _firestore.collection('notifications').add({
+          'userId': previousBidderId,
+          'type': 'NotificationType.outbid',
+          'title': "You've been outbid! 😬",
+          'subtitle':
+              'Someone bid \$${amount.toStringAsFixed(0)} on $auctionTitle',
+          'timestamp': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'relatedAuctionId': auctionId,
+        });
+      }
+
+      return const Right(null);
+    } catch (e) {
+      return Left(BidFailure(e.toString().replaceAll('Exception: ', '')));
+    }
+  }
+
+  @override
+  Future<Either<Failure, void>> buyNow(String auctionId) async {
+    try {
+      final uid = _auth.currentUser?.uid;
+      if (uid == null) return const Left(AuthFailure('Not authenticated'));
+
+      final userDoc = await _firestore
+          .collection(AppConstants.usersCollection)
+          .doc(uid)
+          .get();
+      final userName = userDoc.data()?['name'] as String? ?? 'Anonymous';
+      final maskedName = _maskName(userName);
+
+      String auctionTitle = 'Auction';
+      String sellerId = '';
+      double buyPrice = 0.0;
+
+      await _firestore.runTransaction((transaction) async {
+        final auctionRef = _auctions.doc(auctionId);
+        final auctionSnap = await transaction.get(auctionRef);
+        final data = auctionSnap.data() as Map<String, dynamic>?;
+        if (!auctionSnap.exists || data == null) {
+          throw Exception('Auction not found');
+        }
+        if (data['status'] != 'live') {
+          throw Exception('This auction is no longer live');
+        }
+        final rawBuyPrice = (data['buyItNowPrice'] as num?)?.toDouble();
+        if (rawBuyPrice == null || rawBuyPrice <= 0) {
+          throw Exception('Buy It Now is not available for this auction');
+        }
+        if (data['sellerId'] == uid) {
+          throw Exception('You cannot buy your own auction');
+        }
+
+        buyPrice = rawBuyPrice;
+        auctionTitle = data['title'] as String? ?? 'Auction';
+        sellerId = data['sellerId'] as String? ?? '';
+
+        final buyerRef =
+            _firestore.collection(AppConstants.usersCollection).doc(uid);
+        final buyerSnap = await transaction.get(buyerRef);
+        final walletBalance =
+            (buyerSnap.data()?['walletBalance'] ?? 0.0).toDouble();
+
+        if (walletBalance < buyPrice) {
+          throw Exception('Insufficient wallet balance');
+        }
+
+        transaction.update(buyerRef, {
+          'walletBalance': FieldValue.increment(-buyPrice),
+        });
+
+        transaction.update(auctionRef, {
+          'status': 'ended',
+          'endTime': Timestamp.now(),
+          'currentBid': buyPrice,
+          'currentBidderId': uid,
+          'currentBidderName': maskedName,
+          'bidCount': FieldValue.increment(1),
+          'bidderIds': FieldValue.arrayUnion([uid]),
+        });
+
+        final transId = _uuid.v4();
+        transaction.set(
+          _firestore.collection(AppConstants.transactionsCollection).doc(transId),
+          {
+            'userId': uid,
+            'type': 'Won',
+            'amount': -buyPrice,
+            'auctionId': auctionId,
+            'date': Timestamp.now(),
+            'status': 'Completed',
+          },
+        );
+      });
+
+      await _firestore.collection('notifications').add({
+        'userId': uid,
+        'type': 'NotificationType.auctionWon',
+        'title': 'Purchased! 🎉',
+        'subtitle':
+            'You bought "$auctionTitle" for \$${buyPrice.toStringAsFixed(0)}',
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+        'relatedAuctionId': auctionId,
+      });
+
+      if (sellerId.isNotEmpty) {
+        await _firestore.collection('notifications').add({
+          'userId': sellerId,
+          'type': 'NotificationType.newAuction',
+          'title': 'Item Sold via Buy Now! 💰',
+          'subtitle':
+              '"$auctionTitle" was purchased for \$${buyPrice.toStringAsFixed(0)}',
+          'timestamp': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'relatedAuctionId': auctionId,
+        });
+      }
 
       return const Right(null);
     } catch (e) {
@@ -364,6 +507,23 @@ class AuctionRepositoryImpl implements AuctionRepository {
   }
 
   @override
+  Future<bool> isInWatchlist(String auctionId) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return false;
+    try {
+      final doc = await _firestore
+          .collection(AppConstants.usersCollection)
+          .doc(uid)
+          .collection('watchlist')
+          .doc(auctionId)
+          .get();
+      return doc.exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<Either<Failure, List<AuctionEntity>>> getWatchlist() async {
     try {
       final uid = _auth.currentUser?.uid;
@@ -393,12 +553,55 @@ class AuctionRepositoryImpl implements AuctionRepository {
 
   @override
   Stream<List<AuctionEntity>> getUserBidAuctions(String userId) {
-    return _auctions
+    final controller = StreamController<List<AuctionEntity>>();
+    final leadingMap = <String, AuctionEntity>{};
+    final historyMap = <String, AuctionEntity>{};
+
+    void emitMerged() {
+      if (controller.isClosed) return;
+      final merged = <String, AuctionEntity>{...historyMap, ...leadingMap};
+      final list = merged.values.toList()
+        ..sort((a, b) => b.endTime.compareTo(a.endTime));
+      controller.add(list);
+    }
+
+    final sub1 = _auctions
         .where('currentBidderId', isEqualTo: userId)
-        .orderBy('endTime', descending: true)
         .snapshots()
-        .map((snap) =>
-            snap.docs.map((d) => AuctionModel.fromFirestore(d)).toList());
+        .listen(
+      (snap) {
+        leadingMap
+          ..clear()
+          ..addEntries(snap.docs
+              .map((d) => AuctionModel.fromFirestore(d))
+              .map((a) => MapEntry(a.auctionId, a)));
+        emitMerged();
+      },
+      onError: controller.addError,
+    );
+
+    final sub2 = _auctions
+        .where('bidderIds', arrayContains: userId)
+        .snapshots()
+        .listen(
+      (snap) {
+        historyMap
+          ..clear()
+          ..addEntries(snap.docs
+              .map((d) => AuctionModel.fromFirestore(d))
+              .map((a) => MapEntry(a.auctionId, a)));
+        emitMerged();
+      },
+      onError: controller.addError,
+    );
+
+    controller.onCancel = () async {
+      await sub1.cancel();
+      await sub2.cancel();
+      await controller.close();
+    };
+
+    return controller.stream;
   }
 
   @override

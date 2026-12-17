@@ -13,14 +13,30 @@ class TransactionModel extends TransactionEntity {
 
   factory TransactionModel.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
+    final rawDate = (data['date'] ?? data['createdAt']) as Timestamp?;
     return TransactionModel(
       transactionId: doc.id,
       userId: data['userId'] ?? '',
-      type: data['type'] ?? '',
+      type: _normalizeType(data['type'] ?? ''),
       amount: (data['amount'] ?? 0).toDouble(),
-      date: (data['date'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      date: rawDate?.toDate() ?? DateTime.now(),
       status: data['status'] ?? 'Completed',
     );
+  }
+
+  static String _normalizeType(String raw) {
+    switch (raw) {
+      case 'top_up':
+        return 'Top Up';
+      case 'bid_hold':
+        return 'Bid Hold';
+      case 'bid_release':
+        return 'Bid Release';
+      case 'payment':
+        return 'Won';
+      default:
+        return raw;
+    }
   }
 
   Map<String, dynamic> toFirestore() {

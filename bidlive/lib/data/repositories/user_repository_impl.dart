@@ -51,18 +51,16 @@ class UserRepositoryImpl implements UserRepository {
         .map((snapshot) {
       final list = snapshot.docs.map((doc) {
         final data = doc.data();
+        final rawTimestamp = (data['timestamp'] ?? data['createdAt']) as Timestamp?;
         return NotificationEntity(
           notificationId: doc.id,
           userId: data['userId'] ?? '',
-          type: NotificationType.values.firstWhere(
-            (e) => e.toString() == data['type'],
-            orElse: () => NotificationType.outbid,
-          ),
-          title: data['title'] ?? '',
-          subtitle: data['subtitle'] ?? '',
-          timestamp: (data['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
+          type: _parseNotificationType(data['type'] as String?),
+          title: data['title'] ?? _fallbackTitle(data['type'] as String?),
+          subtitle: data['subtitle'] ?? data['message'] ?? '',
+          timestamp: rawTimestamp?.toDate() ?? DateTime.now(),
           isRead: data['isRead'] ?? false,
-          relatedAuctionId: data['relatedAuctionId'],
+          relatedAuctionId: (data['relatedAuctionId'] ?? data['auctionId']) as String?,
         );
       }).toList();
       // Sort client-side to avoid needing composite index
@@ -145,6 +143,85 @@ class UserRepositoryImpl implements UserRepository {
       return const Right(null);
     } catch (e) {
       return Left(ServerFailure('Failed to top up wallet'));
+    }
+  }
+
+  @override
+  Future<Either<Failure, void>> withdrawFromWallet(double amount) async {
+    try {
+      final uid = _auth.currentUser?.uid;
+      if (uid == null) return const Left(AuthFailure('Not authenticated'));
+      if (amount <= 0) return const Left(ServerFailure('Enter a valid withdrawal amount'));
+
+      await _firestore.runTransaction((transaction) async {
+        final userRef = _firestore.collection(AppConstants.usersCollection).doc(uid);
+        final userSnap = await transaction.get(userRef);
+        final currentBalance = (userSnap.data()?['walletBalance'] ?? 0.0).toDouble();
+
+        if (currentBalance < amount) {
+          throw Exception('Insufficient wallet balance');
+        }
+
+        transaction.update(userRef, {
+          'walletBalance': FieldValue.increment(-amount),
+        });
+
+        final transId = _uuid.v4();
+        final transRef = _firestore.collection('transactions').doc(transId);
+
+        final transData = TransactionModel(
+          transactionId: transId,
+          userId: uid,
+          type: 'Withdrawal',
+          amount: -amount,
+          date: DateTime.now(),
+          status: 'Completed',
+        ).toFirestore();
+
+        transaction.set(transRef, transData);
+      });
+
+      return const Right(null);
+    } catch (e) {
+      return Left(ServerFailure(e.toString().replaceAll('Exception: ', '')));
+    }
+  }
+
+  NotificationType _parseNotificationType(String? raw) {
+    switch (raw) {
+      case 'auction_won':
+      case 'NotificationType.auctionWon':
+        return NotificationType.auctionWon;
+      case 'ending_soon':
+      case 'NotificationType.endingSoon':
+        return NotificationType.endingSoon;
+      case 'new_auction':
+      case 'auction_ended':
+      case 'payment_received':
+      case 'NotificationType.newAuction':
+        return NotificationType.newAuction;
+      case 'shipped':
+      case 'NotificationType.shipped':
+        return NotificationType.shipped;
+      case 'outbid':
+      case 'NotificationType.outbid':
+      default:
+        return NotificationType.outbid;
+    }
+  }
+
+  String _fallbackTitle(String? rawType) {
+    switch (rawType) {
+      case 'auction_won':
+        return 'You won!';
+      case 'ending_soon':
+        return 'Ending soon';
+      case 'outbid':
+        return "You've been outbid!";
+      case 'payment_received':
+        return 'Payment received';
+      default:
+        return 'Auction Update';
     }
   }
 

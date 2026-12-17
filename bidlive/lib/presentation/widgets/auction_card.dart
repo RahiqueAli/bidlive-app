@@ -5,8 +5,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
-import '../../../domain/entities/auction_entity.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../domain/entities/auction_entity.dart';
+import '../../core/theme/app_theme.dart';
 import 'countdown_timer.dart';
 
 class AuctionCard extends StatelessWidget {

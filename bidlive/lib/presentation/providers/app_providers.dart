@@ -94,6 +94,32 @@ class ThemeModeNotifier extends StateNotifier<bool> {
   }
 }
 
+final notificationsEnabledProvider =
+    StateNotifierProvider<NotificationsEnabledNotifier, bool>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return NotificationsEnabledNotifier(prefs);
+});
+
+class NotificationsEnabledNotifier extends StateNotifier<bool> {
+  final SharedPreferences _prefs;
+  static const _key = 'notificationsEnabled';
+
+  NotificationsEnabledNotifier(this._prefs)
+      : super(_prefs.getBool(_key) ?? true);
+
+  void toggle(bool value) {
+    state = value;
+    _prefs.setBool(_key, value);
+  }
+}
+
+final watchlistProvider = FutureProvider<List<AuctionEntity>>((ref) async {
+  final user = ref.watch(currentUserProvider).value;
+  if (user == null) return [];
+  final result = await ref.watch(auctionRepositoryProvider).getWatchlist();
+  return result.fold((_) => [], (auctions) => auctions);
+});
+
 // ─── Auction providers ───────────────────────────────────────────────────────
 
 final selectedCategoryProvider = StateProvider<String>((ref) => 'All');

@@ -23,14 +23,14 @@ A cross-platform live auction platform built with **Flutter** and **Firebase** �
 
 **BidLive** lets users take part in live auctions with instant bid updates across every connected device. No refreshing, no stale prices — when someone outbids you, you see it immediately.
 
-The project is split into three Flutter apps plus a separate backend:
+The project is split into the Flutter mobile app, Firebase Cloud Functions backend, and a web-based admin console:
 
 | Component | Purpose |
 |-----------|---------|
-| 📱 **`bidlive`** | The bidder app: browse auctions, place bids, track items |
-| 🛠️ **`bidlive_admin`** | The admin app: create and manage auction listings |
-| 🧱 **`bidlive_scaffold`** | Base project / shared scaffold |
-| ⚙️ **[`bidlive-api`](https://github.com/RahiqueAli/bidlive-api)** | TypeScript backend service (separate repository) |
+| 📱 **`bidlive`** | Flutter bidder & seller app: browse auctions, place bids, auto-bid, buy now, manage wallet & alerts |
+| 🔥 **`bidlive/functions`** | TypeScript Firebase Cloud Functions: wallet escrow, auto-bid triggers, scheduled start/end, Stripe & FCM |
+| 🛠️ **`bidlive_admin`** | Web Admin Console (HTML/CSS/JS + Firebase Web SDK): manage auctions, users, roles, and wallet balances |
+| 🧱 **`bidlive_scaffold`** | Initial base Flutter scaffold |
 
 ---
 
@@ -50,11 +50,9 @@ The project is split into three Flutter apps plus a separate backend:
 
 ```mermaid
 flowchart LR
-    A[📱 Bidder App<br/>bidlive] --> F[(🔥 Firebase<br/>Auth + Firestore)]
-    B[🛠️ Admin App<br/>bidlive_admin] --> F
-    A --> API[⚙️ bidlive-api<br/>TypeScript]
-    B --> API
-    API --> F
+    A[📱 Flutter App<br/>bidlive] --> F[(🔥 Firebase<br/>Auth + Firestore + Storage)]
+    B[🛠️ Web Admin Console<br/>bidlive_admin] --> F
+    F --> CF[⚡ Cloud Functions<br/>bidlive/functions]
 ```
 
 ---
@@ -63,11 +61,12 @@ flowchart LR
 
 | Layer | Technology |
 |-------|------------|
-| **Framework** | Flutter (Dart) |
-| **Database** | Cloud Firestore |
-| **Authentication** | Firebase Auth |
-| **Backend** | TypeScript (see `bidlive-api`) |
-| **Platforms** | Android (iOS and Web optional) |
+| **Mobile App** | Flutter (Dart), Riverpod, GoRouter |
+| **Admin Console** | HTML, CSS, JavaScript (Firebase Web SDK v10) |
+| **Database & Storage** | Cloud Firestore, Firebase Storage |
+| **Authentication** | Firebase Auth (Email/Password + Google Sign-In) |
+| **Backend** | Firebase Cloud Functions (TypeScript) |
+| **Platforms** | Android, iOS, and Web |
 
 ---
 
@@ -106,7 +105,7 @@ flutter pub get
 flutter run
 ```
 
-> 💡 To run the admin app, repeat steps 2 to 4 inside the `bidlive_admin` folder.
+> 💡 To run the **Web Admin Console**, serve `bidlive_admin/` with any static server (e.g. `npx serve bidlive_admin -p 3000`) and open `setup_admin.html` first to grant an account the `admin` role.
 
 ---
 
@@ -114,9 +113,11 @@ flutter run
 
 ```
 bidlive-app/
-├── bidlive/            # 📱 Bidder app
-├── bidlive_admin/      # 🛠️ Admin app
-├── bidlive_scaffold/   # 🧱 Base project / shared scaffold
+├── bidlive/              # 📱 Flutter mobile app & Firebase backend
+│   ├── lib/              # Dart app source (clean architecture + Riverpod)
+│   └── functions/        # ⚡ TypeScript Firebase Cloud Functions
+├── bidlive_admin/        # 🛠️ Web Admin Console (HTML/CSS/JS)
+├── bidlive_scaffold/     # 🧱 Base Flutter scaffold
 └── .gitignore
 ```
 
@@ -163,13 +164,13 @@ Start it from Android Studio's Device Manager, then confirm it appears with `flu
 
 ## 🗺️ Roadmap
 
-- [x] Real-time bidding
-- [x] User authentication
-- [x] Admin app for listings
-- [ ] Push notifications for outbid alerts
-- [ ] Payment integration
-- [ ] Auction categories and search filters
-- [ ] iOS and Web release
+- [x] Real-time bidding & live countdowns
+- [x] User authentication (Email & Google Sign-In)
+- [x] Web Admin Console for auctions, users, roles, and wallet adjustments
+- [x] Auction categories, search filters, watchlist, Buy Now, and Auto-Bid UI
+- [x] Firebase Cloud Functions for outbid alerts, scheduled close/start, and auto-bid
+- [ ] Live Stripe PaymentSheet checkout integration
+- [ ] iOS and Web production release
 
 ---
 

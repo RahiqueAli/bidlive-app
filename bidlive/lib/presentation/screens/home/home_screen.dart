@@ -43,6 +43,13 @@ class HomeScreen extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      // Search button
+                      IconButton(
+                        icon: const Icon(Icons.search),
+                        tooltip: 'Search auctions',
+                        onPressed: () => context.push('/explore'),
+                      ),
+                      const SizedBox(width: 4),
                       // Wallet button
                       GestureDetector(
                         onTap: () => context.push('/wallet'),

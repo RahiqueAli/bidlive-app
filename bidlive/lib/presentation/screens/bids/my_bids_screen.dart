@@ -366,6 +366,8 @@ class ProfileScreen extends ConsumerWidget {
           _MenuSection('Account', [
             _MenuItem(icon: Icons.person_outline, label: 'Edit Profile',
                 onTap: () => context.push('/edit-profile')),
+            _MenuItem(icon: Icons.favorite_outline, label: 'Watchlist',
+                onTap: () => context.push('/watchlist')),
             _MenuItem(icon: Icons.account_balance_wallet_outlined, label: 'Wallet & Payments',
                 onTap: () => context.push('/wallet')),
             _MenuItem(icon: Icons.gavel_outlined, label: 'My Auctions',
@@ -376,7 +378,10 @@ class ProfileScreen extends ConsumerWidget {
           _MenuSection('Settings', [
             _MenuItem(icon: Icons.notifications_outlined, label: 'Notifications',
                 trailing: Switch(
-                  value: true, onChanged: (_) {},
+                  value: ref.watch(notificationsEnabledProvider),
+                  onChanged: (v) => ref
+                      .read(notificationsEnabledProvider.notifier)
+                      .toggle(v),
                   activeColor: AppTheme.primaryOrange,
                 )),
             _MenuItem(icon: isDark ? Icons.light_mode : Icons.dark_mode,
@@ -386,8 +391,27 @@ class ProfileScreen extends ConsumerWidget {
           const SizedBox(height: 16),
 
           _MenuSection('Support', [
-            _MenuItem(icon: Icons.help_outline, label: 'Help & FAQ', onTap: () {}),
-            _MenuItem(icon: Icons.privacy_tip_outlined, label: 'Privacy Policy', onTap: () {}),
+            _MenuItem(
+              icon: Icons.help_outline,
+              label: 'Help & FAQ',
+              onTap: () => _showInfoSheet(
+                context,
+                'Help & FAQ',
+                '• How do I place a bid?\nTop up your wallet and tap Place Bid on any live auction.\n\n'
+                '• What is Auto-Bid?\nSet a maximum limit and BidLive automatically counter-bids for you in \$1 increments.\n\n'
+                '• How does Buy Now work?\nPurchase an item immediately at the Buy It Now price using your wallet balance.',
+              ),
+            ),
+            _MenuItem(
+              icon: Icons.privacy_tip_outlined,
+              label: 'Privacy Policy',
+              onTap: () => _showInfoSheet(
+                context,
+                'Privacy Policy',
+                'BidLive stores your profile, auction listings, bids, and wallet transactions securely in Firebase. '
+                'Bidder display names are masked publicly during live auctions to protect your identity.',
+              ),
+            ),
           ]),
           const SizedBox(height: 16),
 
@@ -537,7 +561,7 @@ class WalletScreen extends ConsumerWidget {
                   )),
                   const SizedBox(width: 12),
                   Expanded(child: OutlinedButton.icon(
-                    onPressed: () {},
+                    onPressed: () => _showWithdraw(context, ref, user?.walletBalance ?? 0.0),
                     icon: const Icon(Icons.arrow_upward, size: 18, color: Colors.white),
                     label: const Text('Withdraw', style: TextStyle(color: Colors.white)),
                     style: OutlinedButton.styleFrom(
@@ -647,15 +671,19 @@ class WalletScreen extends ConsumerWidget {
                   )
                 ).toList(),
               ),
+              const SizedBox(height: 16),
               SizedBox(
-                width: double.infinity, height: 52,
+                width: double.infinity,
+                height: 52,
                 child: ElevatedButton(
                   onPressed: () {
                     final amount = double.tryParse(ctrl.text) ?? 0;
                     if (amount <= 0) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Enter a valid amount'),
-                            backgroundColor: AppTheme.error),
+                        const SnackBar(
+                          content: Text('Enter a valid amount'),
+                          backgroundColor: AppTheme.error,
+                        ),
                       );
                       return;
                     }
@@ -666,6 +694,153 @@ class WalletScreen extends ConsumerWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showWithdraw(
+      BuildContext context, WidgetRef ref, double availableBalance) {
+    final ctrl = TextEditingController();
+    bool isLoading = false;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Withdraw Funds',
+                  style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 6),
+              Text(
+                'Available: \$${availableBalance.toStringAsFixed(2)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineLarge
+                    ?.copyWith(color: AppTheme.primaryOrange),
+                decoration:
+                    const InputDecoration(prefixText: '\$ ', hintText: '0'),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: isLoading
+                      ? null
+                      : () async {
+                          final amount = double.tryParse(ctrl.text) ?? 0;
+                          if (amount <= 0 || amount > availableBalance) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Enter a valid amount within your balance'),
+                                backgroundColor: AppTheme.error,
+                              ),
+                            );
+                            return;
+                          }
+                          setModalState(() => isLoading = true);
+                          final result = await ref
+                              .read(userRepositoryProvider)
+                              .withdrawFromWallet(amount);
+                          setModalState(() => isLoading = false);
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          result.fold(
+                            (f) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(f.message),
+                                  backgroundColor: AppTheme.error),
+                            ),
+                            (_) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                    '\$${amount.toStringAsFixed(2)} withdrawn successfully.'),
+                                backgroundColor: AppTheme.success,
+                              ),
+                            ),
+                          );
+                        },
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2))
+                      : const Text('Confirm Withdrawal'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void _showInfoSheet(BuildContext context, String title, String content) {
+  showModalBottomSheet(
+    context: context,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) => Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 12),
+          Text(content, style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+// ─── WATCHLIST ───────────────────────────────────────────────────────────────
+
+class WatchlistScreen extends ConsumerWidget {
+  const WatchlistScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final watchlistAsync = ref.watch(watchlistProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Watchlist')),
+      body: RefreshIndicator(
+        onRefresh: () async => ref.invalidate(watchlistProvider),
+        child: watchlistAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('Error: $e')),
+          data: (auctions) => _BidList(
+            auctions: auctions,
+            emptyMessage: 'No saved auctions yet',
           ),
         ),
       ),

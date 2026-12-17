@@ -22,6 +22,24 @@ async function sendNotification(
   body: string,
   data: Record<string, string> = {}
 ) {
+  // Always save to notifications collection for in-app alerts
+  try {
+    await db.collection('notifications').add({
+      userId,
+      type: data.type || 'general',
+      title,
+      subtitle: body,
+      message: body,
+      relatedAuctionId: data.auctionId || '',
+      auctionId: data.auctionId || '',
+      isRead: false,
+      timestamp: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('Firestore notification save error:', err);
+  }
+
   const userDoc = await db.collection('users').doc(userId).get();
   const fcmToken = userDoc.data()?.fcmToken;
   if (!fcmToken) return;
@@ -33,16 +51,6 @@ async function sendNotification(
       data,
       android: { priority: 'high' },
       apns: { payload: { aps: { sound: 'default', badge: 1 } } },
-    });
-
-    // Also save to notifications collection
-    await db.collection('notifications').add({
-      userId,
-      type: data.type || 'general',
-      auctionId: data.auctionId || '',
-      message: body,
-      isRead: false,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   } catch (err) {
     console.error('FCM send error:', err);
@@ -59,89 +67,106 @@ export const onBidPlaced = functions.firestore
     const bid = snap.data();
 
     const auctionRef = db.collection('auctions').doc(auctionId);
+    let outbidTargetId: string | null = null;
+    let outbidAuctionTitle = 'Auction';
+    const newAmount: number = Number(bid.amount) || 0;
 
-    return db.runTransaction(async (transaction) => {
+    await db.runTransaction(async (transaction) => {
       const auctionDoc = await transaction.get(auctionRef);
       if (!auctionDoc.exists) throw new Error('Auction not found');
 
       const auction = auctionDoc.data()!;
-      const currentBid: number = auction.currentBid;
-      const previousBidderId: string = auction.currentBidderId;
-      const newAmount: number = bid.amount;
+      outbidAuctionTitle = auction.title || 'Auction';
 
-      // Validate bid amount
-      if (newAmount <= currentBid) {
-        await snap.ref.delete(); // Remove invalid bid
-        throw new Error(`Bid must be greater than current bid of $${currentBid}`);
-      }
-      if (newAmount < currentBid + MIN_BID_INCREMENT) {
-        await snap.ref.delete();
-        throw new Error(`Minimum bid increment is $${MIN_BID_INCREMENT}`);
-      }
+      // When the Flutter client already updated currentBid/bidCount atomically,
+      // avoid re-validating against the already-updated currentBid or double-incrementing bidCount.
+      const processedByClient = Boolean(bid.processedByClient);
+      const previousBid: number = processedByClient
+        ? Number(bid.previousBid) || 0
+        : Number(auction.currentBid) || 0;
+      const previousBidderId: string | null = processedByClient
+        ? (bid.previousBidderId || null)
+        : (auction.currentBidderId || null);
 
-      // Release hold on previous highest bidder wallet
-      if (previousBidderId && previousBidderId !== bid.bidderId) {
-        const prevUserRef = db.collection('users').doc(previousBidderId);
-        transaction.update(prevUserRef, {
-          walletBalance: admin.firestore.FieldValue.increment(currentBid),
-        });
-
-        // Log release transaction
-        const releaseRef = db.collection('transactions').doc();
-        transaction.set(releaseRef, {
-          userId: previousBidderId,
-          type: 'bid_release',
-          amount: currentBid,
-          auctionId,
-          status: 'completed',
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
+      if (!processedByClient) {
+        if (newAmount <= previousBid) {
+          transaction.delete(snap.ref);
+          throw new Error(`Bid must be greater than current bid of $${previousBid}`);
+        }
+        if (newAmount < previousBid + MIN_BID_INCREMENT) {
+          transaction.delete(snap.ref);
+          throw new Error(`Minimum bid increment is $${MIN_BID_INCREMENT}`);
+        }
       }
 
-      // Place hold on new bidder's wallet
+      // Check new bidder's wallet balance
       const newBidderRef = db.collection('users').doc(bid.bidderId);
       const newBidderDoc = await transaction.get(newBidderRef);
       const walletBalance: number = newBidderDoc.data()?.walletBalance || 0;
 
       if (walletBalance < newAmount) {
-        await snap.ref.delete();
+        if (!processedByClient) {
+          transaction.delete(snap.ref);
+        }
         throw new Error('Insufficient wallet balance');
       }
 
+      // Release hold on previous highest bidder wallet
+      if (previousBidderId && previousBidderId !== bid.bidderId && previousBid > 0) {
+        const prevUserRef = db.collection('users').doc(previousBidderId);
+        transaction.update(prevUserRef, {
+          walletBalance: admin.firestore.FieldValue.increment(previousBid),
+        });
+
+        const releaseRef = db.collection('transactions').doc();
+        transaction.set(releaseRef, {
+          userId: previousBidderId,
+          type: 'Bid Release',
+          amount: previousBid,
+          auctionId,
+          status: 'Completed',
+          date: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        outbidTargetId = previousBidderId;
+      }
+
+      // Place hold on new bidder's wallet
       transaction.update(newBidderRef, {
         walletBalance: admin.firestore.FieldValue.increment(-newAmount),
       });
 
-      // Log hold transaction
       const holdRef = db.collection('transactions').doc();
       transaction.set(holdRef, {
         userId: bid.bidderId,
-        type: 'bid_hold',
-        amount: newAmount,
+        type: 'Bid Hold',
+        amount: -newAmount,
         auctionId,
-        status: 'completed',
+        status: 'Completed',
+        date: admin.firestore.FieldValue.serverTimestamp(),
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      // Update auction with new highest bid
-      transaction.update(auctionRef, {
-        currentBid: newAmount,
-        currentBidderId: bid.bidderId,
-        currentBidderName: bid.bidderName,
-        bidCount: admin.firestore.FieldValue.increment(1),
-      });
-
-      // Notify outbid user
-      if (previousBidderId && previousBidderId !== bid.bidderId) {
-        const auctionTitle: string = auction.title;
-        await sendNotification(
-          previousBidderId,
-          "You've been outbid! 😬",
-          `Current bid is now $${newAmount} on "${auctionTitle}"`,
-          { type: 'outbid', auctionId }
-        );
+      if (!processedByClient) {
+        transaction.update(auctionRef, {
+          currentBid: newAmount,
+          currentBidderId: bid.bidderId,
+          currentBidderName: bid.bidderName,
+          bidCount: admin.firestore.FieldValue.increment(1),
+          bidderIds: admin.firestore.FieldValue.arrayUnion(bid.bidderId),
+        });
       }
     });
+
+    if (outbidTargetId) {
+      await sendNotification(
+        outbidTargetId,
+        "You've been outbid! 😬",
+        `Current bid is now $${newAmount} on "${outbidAuctionTitle}"`,
+        { type: 'outbid', auctionId }
+      );
+    }
   });
 
 // ─── 2. onAuctionEnd ─────────────────────────────────────────────────────────
@@ -159,6 +184,7 @@ export const onAuctionEnd = functions.pubsub
       .get();
 
     const batch = db.batch();
+    const pendingNotifications: Array<() => Promise<void>> = [];
 
     for (const doc of expiredSnap.docs) {
       const auction = doc.data();
@@ -169,31 +195,33 @@ export const onAuctionEnd = functions.pubsub
         (!auction.reservePrice || auction.currentBid >= auction.reservePrice);
 
       if (hasWinner) {
-        // Create payment transaction record
         const txnRef = db.collection('transactions').doc();
         batch.set(txnRef, {
           userId: auction.currentBidderId,
-          type: 'payment',
-          amount: auction.currentBid,
+          type: 'Won',
+          amount: -auction.currentBid,
           auctionId: doc.id,
-          status: 'pending',
+          status: 'Completed',
+          date: admin.firestore.FieldValue.serverTimestamp(),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
-        // Notify winner
-        await sendNotification(
-          auction.currentBidderId,
-          'You won! 🎉',
-          `You won "${auction.title}" for $${auction.currentBid}`,
-          { type: 'auction_won', auctionId: doc.id }
+        pendingNotifications.push(() =>
+          sendNotification(
+            auction.currentBidderId,
+            'You won! 🎉',
+            `You won "${auction.title}" for $${auction.currentBid}`,
+            { type: 'auction_won', auctionId: doc.id }
+          )
         );
 
-        // Notify seller
-        await sendNotification(
-          auction.sellerId,
-          'Your auction ended 🏁',
-          `"${auction.title}" sold for $${auction.currentBid}`,
-          { type: 'auction_ended', auctionId: doc.id }
+        pendingNotifications.push(() =>
+          sendNotification(
+            auction.sellerId,
+            'Your auction ended 🏁',
+            `"${auction.title}" sold for $${auction.currentBid}`,
+            { type: 'auction_ended', auctionId: doc.id }
+          )
         );
       } else if (auction.currentBidderId) {
         // Reserve not met — release hold
@@ -205,6 +233,7 @@ export const onAuctionEnd = functions.pubsub
     }
 
     await batch.commit();
+    await Promise.all(pendingNotifications.map((notify) => notify()));
     console.log(`Closed ${expiredSnap.size} auctions`);
   });
 
@@ -353,9 +382,10 @@ export const topUpWallet = functions.https.onCall(async (data, context) => {
         const txnRef = db.collection('transactions').doc();
         transaction.set(txnRef, {
           userId: uid,
-          type: 'top_up',
+          type: 'Top Up',
           amount,
-          status: 'completed',
+          status: 'Completed',
+          date: admin.firestore.FieldValue.serverTimestamp(),
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       });

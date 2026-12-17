@@ -7,6 +7,7 @@ import '../presentation/screens/auth/login_screen.dart';
 import '../presentation/screens/auth/register_screen.dart';
 
 import '../presentation/screens/home/home_screen.dart';
+import '../presentation/screens/home/explore_screen.dart';
 import '../presentation/screens/auction/auction_detail_screen.dart';
 import '../presentation/screens/auction/create_auction_screen.dart';
 import '../presentation/screens/home/shell_screen.dart';
@@ -109,6 +110,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/wallet',
         builder: (_, __) => const WalletScreen(),
+      ),
+      GoRoute(
+        path: '/explore',
+        builder: (_, __) => const ExploreScreen(),
+      ),
+      GoRoute(
+        path: '/watchlist',
+        builder: (_, __) => const WatchlistScreen(),
       ),
       GoRoute(
         path: '/payment-method',

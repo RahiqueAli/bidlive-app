@@ -11,6 +11,7 @@ abstract class UserRepository {
   Future<Either<Failure, void>> markAllNotificationsRead(String userId);
   Stream<List<TransactionEntity>> getUserTransactions(String userId);
   Future<Either<Failure, void>> topUpWallet(double amount);
+  Future<Either<Failure, void>> withdrawFromWallet(double amount);
   Future<Either<Failure, void>> updateFcmToken(String userId, String token);
   Stream<UserEntity?> getUserStream(String userId);
   Stream<List<UserEntity>> getAllUsers();

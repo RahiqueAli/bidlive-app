@@ -1,6 +1,7 @@
 // lib/presentation/screens/auction/auction_detail_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -24,6 +25,21 @@ class AuctionDetailScreen extends ConsumerStatefulWidget {
 class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   int _currentImageIndex = 0;
   bool _isInWatchlist = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWatchlistState();
+  }
+
+  Future<void> _loadWatchlistState() async {
+    final saved = await ref
+        .read(auctionRepositoryProvider)
+        .isInWatchlist(widget.auctionId);
+    if (mounted) {
+      setState(() => _isInWatchlist = saved);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -268,39 +284,30 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                       isFullWidth: true,
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  IconButton.outlined(
+                    tooltip: 'Set Auto-Bid',
+                    onPressed: () => _showAutoBidSheet(context, auction),
+                    icon: const Icon(Icons.smart_toy_outlined),
+                    style: IconButton.styleFrom(
+                      side: const BorderSide(color: AppTheme.primaryOrange),
+                      foregroundColor: AppTheme.primaryOrange,
+                      padding: const EdgeInsets.all(14),
+                    ),
+                  ),
                   if (auction.buyItNowPrice != null) ...[
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 8),
                     OutlinedButton(
-                      onPressed: () {
-                        final buyPrice = auction.buyItNowPrice ?? 0.0;
-                        final walletBalance = currentUser?.walletBalance ?? 0.0;
-                        if (buyPrice > walletBalance) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Insufficient wallet balance to buy now. Redirecting...'),
-                              backgroundColor: AppTheme.warning,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                          Future.delayed(const Duration(milliseconds: 1200), () {
-                            if (context.mounted) {
-                              context.push('/wallet');
-                            }
-                          });
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Processing purchase... 🛒'),
-                              backgroundColor: AppTheme.success,
-                            ),
-                          );
-                        }
-                      },
+                      onPressed: () => _confirmBuyNow(
+                        context,
+                        auction,
+                        currentUser?.walletBalance ?? 0.0,
+                      ),
                       style: OutlinedButton.styleFrom(
                         side: const BorderSide(color: AppTheme.success),
                         foregroundColor: AppTheme.success,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 14),
+                            horizontal: 14, vertical: 14),
                       ),
                       child: const Text('Buy Now'),
                     ),
@@ -341,12 +348,176 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
     } else {
       await repo.removeFromWatchlist(widget.auctionId);
     }
+    ref.invalidate(watchlistProvider);
   }
 
-  void _shareAuction() {
-    // Share.share('Check out this auction on BidLive: ...');
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Share link copied!')),
+  void _shareAuction() async {
+    await Clipboard.setData(
+      ClipboardData(text: 'bidlive://auction/${widget.auctionId}'),
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Auction link copied to clipboard!')),
+      );
+    }
+  }
+
+  Future<void> _confirmBuyNow(
+      BuildContext context, AuctionEntity auction, double walletBalance) async {
+    final buyPrice = auction.buyItNowPrice ?? 0.0;
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+
+    if (buyPrice > walletBalance) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Insufficient wallet balance to buy now. Redirecting...'),
+          backgroundColor: AppTheme.warning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Future.delayed(const Duration(milliseconds: 1200), () {
+        if (context.mounted) {
+          context.push('/wallet');
+        }
+      });
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm Purchase'),
+        content: Text(
+          'Buy "${auction.title}" immediately for ${currency.format(buyPrice)}? '
+          'This amount will be deducted from your wallet.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Buy Now'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final result =
+        await ref.read(auctionRepositoryProvider).buyNow(auction.auctionId);
+    if (!mounted) return;
+
+    result.fold(
+      (f) => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(f.message), backgroundColor: AppTheme.error),
+      ),
+      (_) => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Purchased "${auction.title}" for ${currency.format(buyPrice)}! 🎉'),
+          backgroundColor: AppTheme.success,
+        ),
+      ),
+    );
+  }
+
+  void _showAutoBidSheet(BuildContext context, AuctionEntity auction) {
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final minMax = auction.currentBid + 5;
+    final controller = TextEditingController(text: minMax.toStringAsFixed(0));
+    bool isLoading = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Set Auto-Bid Limit',
+                  style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 6),
+              Text(
+                'We will automatically counter-bid in \$1 increments up to your maximum limit.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                    color: AppTheme.primaryOrange),
+                decoration: InputDecoration(
+                  prefixText: '\$ ',
+                  helperText:
+                      'Must be above current bid (${currency.format(auction.currentBid)})',
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: isLoading
+                      ? null
+                      : () async {
+                          final maxAmount =
+                              double.tryParse(controller.text) ?? 0;
+                          if (maxAmount <= auction.currentBid) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                    'Max auto-bid must exceed ${currency.format(auction.currentBid)}'),
+                                backgroundColor: AppTheme.error,
+                              ),
+                            );
+                            return;
+                          }
+                          setModalState(() => isLoading = true);
+                          final result = await ref
+                              .read(auctionRepositoryProvider)
+                              .setAutoBid(auction.auctionId, maxAmount);
+                          setModalState(() => isLoading = false);
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          result.fold(
+                            (f) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(f.message),
+                                  backgroundColor: AppTheme.error),
+                            ),
+                            (_) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                    'Auto-bid active up to ${currency.format(maxAmount)}!'),
+                                backgroundColor: AppTheme.success,
+                              ),
+                            ),
+                          );
+                        },
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2))
+                      : const Text('Activate Auto-Bid'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

@@ -50,11 +50,19 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
         request.resource.data.sellerId == request.auth.uid;
 
-      // Seller can update fully, admin can update, bidders can update bid-related fields
+      // Seller can update fully, admin can update, bidders can update bid-related fields or complete Buy It Now
       allow update: if isAuthenticated() && (
         resource.data.sellerId == request.auth.uid ||
         isAdmin() ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBid', 'currentBidderId', 'currentBidderName', 'bidCount'])
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBid', 'currentBidderId', 'currentBidderName', 'bidCount', 'bidderIds']) ||
+        (
+          resource.data.status == 'live' &&
+          resource.data.buyItNowPrice != null &&
+          resource.data.sellerId != request.auth.uid &&
+          request.resource.data.status == 'ended' &&
+          request.resource.data.currentBidderId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'endTime', 'currentBid', 'currentBidderId', 'currentBidderName', 'bidCount', 'bidderIds'])
+        )
       );
 
       allow delete: if isAuthenticated() &&
