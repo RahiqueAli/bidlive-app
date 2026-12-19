@@ -203,6 +203,14 @@
             <button class="chip" data-status="Ended">Ended</button>
             <button class="chip" data-status="Cancelled">Cancelled</button>
           </div>
+          <button id="restart-all-30d-btn" class="btn btn-primary" type="button" title="Restart all auctions for 30 days">
+            <span class="material-icons-round">restart_alt</span>
+            <span>Restart All (30 Days)</span>
+          </button>
+          <button id="seed-lots-btn" class="btn btn-outline" type="button" title="Add 10 diverse sample auction lots with specs">
+            <span class="material-icons-round">add_box</span>
+            <span>+ Add Sample Lots</span>
+          </button>
         </div>
 
         <!-- Auctions Grid -->
@@ -274,10 +282,11 @@
         <div class="form-group">
           <label>Select Duration</label>
           <div class="duration-chips">
-            <button class="duration-chip active" data-days="1">1 Day</button>
+            <button class="duration-chip" data-days="1">1 Day</button>
             <button class="duration-chip" data-days="3">3 Days</button>
             <button class="duration-chip" data-days="5">5 Days</button>
             <button class="duration-chip" data-days="7">7 Days</button>
+            <button class="duration-chip active" data-days="30">30 Days (1 Month)</button>
           </div>
         </div>
       </div>

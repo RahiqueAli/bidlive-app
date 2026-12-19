@@ -86,18 +86,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   // Logo
                   Row(
                     children: [
-                      Container(
-                        width: 44, height: 44,
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryOrange,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.gavel, color: Colors.white, size: 24),
+                      Image.asset(
+                        'assets/images/app_logo.png',
+                        width: 48,
+                        height: 48,
                       ),
                       const SizedBox(width: 10),
                       Text('BidLive',
                           style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                              color: AppTheme.primaryOrange)),
+                              color: AppTheme.primaryOrange,
+                              fontWeight: FontWeight.w800)),
                     ],
                   ).animate().fadeIn(duration: 400.ms),
 

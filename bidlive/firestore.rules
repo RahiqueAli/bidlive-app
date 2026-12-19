@@ -54,7 +54,7 @@ service cloud.firestore {
       allow update: if isAuthenticated() && (
         resource.data.sellerId == request.auth.uid ||
         isAdmin() ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBid', 'currentBidderId', 'currentBidderName', 'bidCount', 'bidderIds']) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBid', 'currentBidderId', 'currentBidderName', 'bidCount', 'bidderIds', 'endTime']) ||
         (
           resource.data.status == 'live' &&
           resource.data.buyItNowPrice != null &&
@@ -78,6 +78,36 @@ service cloud.firestore {
           request.resource.data.amount > 0;
 
         allow update, delete: if isAdmin();
+      }
+
+      // ─── Comments / Q&A subcollection ───────────────────────────────────────
+
+      match /comments/{commentId} {
+        allow read: if true;
+
+        allow create: if isAuthenticated() &&
+          request.resource.data.userId == request.auth.uid;
+
+        allow delete: if isAuthenticated() &&
+          (resource.data.userId == request.auth.uid || isAdmin());
+      }
+
+      // ─── Offers subcollection (Make an Offer) ───────────────────────────────
+
+      match /offers/{offerId} {
+        allow read: if isAuthenticated();
+
+        allow create: if isAuthenticated() &&
+          request.resource.data.buyerId == request.auth.uid &&
+          request.resource.data.amount > 0;
+
+        allow update: if isAuthenticated() && (
+          get(/databases/$(database)/documents/auctions/$(auctionId)).data.sellerId == request.auth.uid ||
+          resource.data.buyerId == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow delete: if isAdmin();
       }
     }
 

@@ -9,6 +9,11 @@ abstract class AuctionRepository {
   Stream<List<AuctionEntity>> getAuctionsByStatus(AuctionStatus status);
   Stream<AuctionEntity> getAuctionById(String auctionId);
   Stream<List<BidEntity>> getAuctionBids(String auctionId);
+  Stream<List<Map<String, dynamic>>> getAuctionComments(String auctionId);
+  Future<Either<Failure, void>> addAuctionComment(String auctionId, String text);
+  Stream<List<Map<String, dynamic>>> getAuctionOffers(String auctionId);
+  Future<Either<Failure, void>> makeOffer(String auctionId, double amount, {String? note});
+  Future<Either<Failure, void>> respondToOffer(String auctionId, String offerId, bool accept);
   Future<Either<Failure, List<AuctionEntity>>> searchAuctions({
     String? query,
     String? category,

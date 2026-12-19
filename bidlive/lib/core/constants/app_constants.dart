@@ -18,6 +18,11 @@ class AppConstants {
   static const double minimumBidIncrement = 1.0;
   static const int maxImagesPerAuction = 10;
 
+  // UPI Payment settings (replace merchantUpiId with your live UPI ID)
+  static const String merchantUpiId = 'bidlive@upi';
+  static const String merchantName = 'BidLive';
+  static const double usdToInrRate = 84.0;
+
   // Pagination
   static const int auctionsPerPage = 20;
   static const int bidsPerPage = 30;

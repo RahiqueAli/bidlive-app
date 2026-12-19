@@ -570,9 +570,9 @@ function openRestartModal(auctionId, title) {
   activeAuctionId = auctionId;
   document.getElementById("restart-auction-title").innerText = title;
   
-  // Set default selection to 3 Days
+  // Set default selection to 30 Days
   document.querySelectorAll(".duration-chip").forEach(chip => chip.classList.remove("active"));
-  document.querySelector(".duration-chip[data-days='3']").classList.add("active");
+  document.querySelector(".duration-chip[data-days='30']").classList.add("active");
 
   openModal(elModalRestart);
 }
@@ -634,6 +634,235 @@ btnConfirmRestart.addEventListener("click", async () => {
     activeAuctionId = null;
   }
 });
+
+// Bulk Restart All Auctions for 30 Days (1 Month)
+const btnRestartAll30d = document.getElementById("restart-all-30d-btn");
+if (btnRestartAll30d) {
+  btnRestartAll30d.addEventListener("click", async () => {
+    if (!rawAuctions.length) {
+      showToast("No auctions loaded to restart", "info");
+      return;
+    }
+    showLoader(true);
+    try {
+      const now = new Date();
+      const endTime = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const batch = writeBatch(db);
+
+      for (const auction of rawAuctions) {
+        const id = auction.auctionId || auction.id;
+        if (!id) continue;
+        const auctionRef = doc(db, "auctions", id);
+        const startingBid = Number(auction.startingBid) || 0;
+        batch.update(auctionRef, {
+          status: "live",
+          startTime: now,
+          endTime: endTime,
+          currentBid: startingBid,
+          currentBidderId: null,
+          currentBidderName: null,
+          bidCount: 0
+        });
+
+        const bidsColRef = collection(db, "auctions", id, "bids");
+        const bidsSnap = await getDocs(bidsColRef);
+        bidsSnap.forEach((b) => batch.delete(b.ref));
+      }
+
+      await batch.commit();
+      showToast(`Restarted ${rawAuctions.length} auctions for 30 days!`, "check_circle");
+    } catch (error) {
+      console.error("Failed to restart all auctions:", error);
+      showToast("Error: " + error.message, "error");
+    } finally {
+      showLoader(false);
+    }
+  });
+}
+
+// Add 10 Diverse Sample Auction Lots with Detailed Specifications
+const btnSeedLots = document.getElementById("seed-lots-btn");
+if (btnSeedLots) {
+  btnSeedLots.addEventListener("click", async () => {
+    showLoader(true);
+    try {
+      const now = new Date();
+      const end30d = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const sellerId = auth.currentUser?.uid || "admin_seed";
+      const sellerName = currentUserDoc?.name || "BidLive Curated";
+
+      const sampleLots = [
+        {
+          id: "seed_macbook_m3_max",
+          title: "Apple MacBook Pro 16\" M3 Max (64GB / 2TB)",
+          description: "Space Black flagship workstation with AppleCare+ coverage, original box, and MagSafe 3 charger.",
+          category: "Electronics",
+          condition: "like_new",
+          images: ["https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=900"],
+          startingBid: 2200,
+          reservePrice: 2500,
+          buyItNowPrice: 3400,
+          location: "San Francisco, CA",
+          specifications: { Chip: "Apple M3 Max 16-Core", RAM: "64GB Unified", Storage: "2TB NVMe SSD", Warranty: "AppleCare+ 2027" }
+        },
+        {
+          id: "seed_kohli_match_bat",
+          title: "Signed Virat Kohli Match-Grade English Willow Bat",
+          description: "Authenticated match-spec Grade-A English willow bat with tamper-proof hologram COA.",
+          category: "Sports",
+          condition: "new",
+          images: ["https://images.unsplash.com/photo-1531415074968-036ba1b575da?w=900"],
+          startingBid: 850,
+          reservePrice: 1200,
+          buyItNowPrice: 2200,
+          location: "Bengaluru, IN",
+          specifications: { Willow: "Grade 1A English", Auth: "Hologram COA", Weight: "1180g", Edition: "Limited" }
+        },
+        {
+          id: "seed_charizard_psa9",
+          title: "1999 Pokemon Base Set Charizard Holo #4 (PSA 9)",
+          description: "Iconic 1999 Wizards of the Coast Base Set Charizard Holo graded Mint 9 by PSA.",
+          category: "Collectibles",
+          condition: "like_new",
+          images: ["https://images.unsplash.com/photo-1613771404784-3a5686aa2be3?w=900"],
+          startingBid: 1200,
+          reservePrice: 1500,
+          buyItNowPrice: 2600,
+          location: "Tokyo, JP",
+          specifications: { Grade: "PSA 9 Mint", Year: "1999", Set: "WOTC Base", CardNo: "#4/102" }
+        },
+        {
+          id: "seed_porsche_gt3_model",
+          title: "Porsche 911 GT3 RS 1:8 Amalgam Collector Model",
+          description: "Hand-built museum-grade 1:8 scale model with opening doors, carbon wing, and acrylic display case.",
+          category: "Vehicles",
+          condition: "new",
+          images: ["https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=900"],
+          startingBid: 1500,
+          reservePrice: 1800,
+          buyItNowPrice: 2900,
+          location: "Stuttgart, DE",
+          specifications: { Scale: "1:8", Material: "Resin & Carbon", Edition: "199 Units", Display: "Acrylic Case" }
+        },
+        {
+          id: "seed_omega_moonwatch",
+          title: "Omega Speedmaster Professional Moonwatch 3861",
+          description: "Sapphire sandwich chronograph with Co-Axial Master Chronometer Caliber 3861, full box & papers.",
+          category: "Jewellery",
+          condition: "like_new",
+          images: ["https://images.unsplash.com/photo-1523170335258-f5ed11844a49?w=900"],
+          startingBid: 4800,
+          reservePrice: 5400,
+          buyItNowPrice: 6900,
+          location: "Zurich, CH",
+          specifications: { Caliber: "Omega 3861", Case: "42mm Steel", Crystal: "Sapphire", Papers: "Full Set" }
+        },
+        {
+          id: "seed_jordan1_chicago",
+          title: "Air Jordan 1 Retro High OG Chicago (Deadstock US 10)",
+          description: "Deadstock pair verified for authenticity, original box, and extra laces included.",
+          category: "Fashion",
+          condition: "new",
+          images: ["https://images.unsplash.com/photo-1552346154-21d32810aba3?w=900"],
+          startingBid: 420,
+          reservePrice: 500,
+          buyItNowPrice: 850,
+          location: "New York, NY",
+          specifications: { Size: "US 10 / UK 9", Colorway: "Varsity Red/Black", Status: "Deadstock", Box: "OG Included" }
+        },
+        {
+          id: "seed_eames_lounge",
+          title: "Herman Miller Eames Lounge Chair & Ottoman",
+          description: "Molded walnut veneer shell with supple black aniline leather cushions. Authentic Herman Miller badge.",
+          category: "Furniture",
+          condition: "like_new",
+          images: ["https://images.unsplash.com/photo-1567538096630-e0c55bd6374c?w=900"],
+          startingBid: 3200,
+          reservePrice: 3800,
+          buyItNowPrice: 5200,
+          location: "Chicago, IL",
+          specifications: { Shell: "7-Ply Walnut", Leather: "Full-Grain Black", Maker: "Herman Miller", Set: "Chair + Ottoman" }
+        },
+        {
+          id: "seed_banksy_print",
+          title: "Banksy 'Girl with Balloon' Framed Museum Print",
+          description: "Archival giclee print on 310gsm Hahnemuhle cotton rag paper in gallery oak frame.",
+          category: "Art",
+          condition: "new",
+          images: ["https://images.unsplash.com/photo-1579783902614-a3fb3927b6a5?w=900"],
+          startingBid: 320,
+          reservePrice: 400,
+          buyItNowPrice: 750,
+          location: "London, UK",
+          specifications: { Medium: "Archival Giclee", Paper: "310gsm Cotton", Size: "24 x 36 in", Frame: "Gallery Oak" }
+        },
+        {
+          id: "seed_sony_a7rv",
+          title: "Sony Alpha A7R V 61MP Mirrorless Body + 24-70 GM II",
+          description: "Low shutter count (<2,500) professional kit with AI autofocus and flagship G Master zoom lens.",
+          category: "Electronics",
+          condition: "like_new",
+          images: ["https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=900"],
+          startingBid: 3400,
+          reservePrice: 3900,
+          buyItNowPrice: 5100,
+          location: "Austin, TX",
+          specifications: { Sensor: "61MP Full-Frame", Lens: "24-70mm f/2.8 GM II", Shutter: "2,410 actuations", Video: "8K 24p" }
+        },
+        {
+          id: "seed_first_edition_lotr",
+          title: "The Lord of the Rings Collectors Hardcover Boxed Set",
+          description: "Deluxe cloth-bound illustrated edition with fold-out Middle-earth maps and slipcase.",
+          category: "Books",
+          condition: "new",
+          images: ["https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=900"],
+          startingBid: 85,
+          reservePrice: 110,
+          buyItNowPrice: 195,
+          location: "Oxford, UK",
+          specifications: { Binding: "Cloth Hardcover", Maps: "Fold-Out Included", Volumes: "3-Book Slipcase", Print: "Illustrated" }
+        }
+      ];
+
+      const batch = writeBatch(db);
+      for (const lot of sampleLots) {
+        const ref = doc(db, "auctions", lot.id);
+        batch.set(ref, {
+          sellerId,
+          sellerName,
+          sellerAvatarUrl: null,
+          title: lot.title,
+          description: lot.description,
+          category: lot.category,
+          condition: lot.condition,
+          images: lot.images,
+          startingBid: lot.startingBid,
+          reservePrice: lot.reservePrice,
+          buyItNowPrice: lot.buyItNowPrice,
+          currentBid: lot.startingBid,
+          currentBidderId: null,
+          currentBidderName: null,
+          bidCount: 0,
+          bidderIds: [],
+          startTime: now,
+          endTime: end30d,
+          status: "live",
+          location: lot.location,
+          specifications: lot.specifications,
+          createdAt: now
+        }, { merge: true });
+      }
+
+      await batch.commit();
+      showToast("Added 10 new sample lots with specifications!", "check_circle");
+    } catch (error) {
+      console.error("Failed to seed lots:", error);
+      showToast("Error adding sample lots: " + error.message, "error");
+    } finally {
+      showLoader(false);
+    }
+  });
+}
 
 // 2. Wallet Balance Modal Logic
 let userCurrentBalance = 0;

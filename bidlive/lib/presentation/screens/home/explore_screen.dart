@@ -33,6 +33,7 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     };
 
     final resultsAsync = ref.watch(searchResultsProvider(searchParams));
+    final savedSearches = ref.watch(savedSearchesProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -54,6 +55,22 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
           onChanged: (v) => setState(() => _query = v),
         ),
         actions: [
+          if (_query.trim().isNotEmpty)
+            IconButton(
+              icon: Icon(
+                savedSearches.contains(_query.trim())
+                    ? Icons.bookmark
+                    : Icons.bookmark_add_outlined,
+                color: AppTheme.primaryOrange,
+              ),
+              tooltip: 'Save search',
+              onPressed: () {
+                ref.read(savedSearchesProvider.notifier).save(_query);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Saved search "${_query.trim()}"')),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.filter_list),
             onPressed: _showFilters,
@@ -62,6 +79,29 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       ),
       body: Column(
         children: [
+          if (savedSearches.isNotEmpty)
+            SizedBox(
+              height: 44,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                itemCount: savedSearches.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final saved = savedSearches[i];
+                  return InputChip(
+                    avatar: const Icon(Icons.bookmark, size: 14, color: AppTheme.primaryOrange),
+                    label: Text(saved, style: const TextStyle(fontSize: 12)),
+                    onPressed: () {
+                      _searchCtrl.text = saved;
+                      setState(() => _query = saved);
+                    },
+                    onDeleted: () =>
+                        ref.read(savedSearchesProvider.notifier).remove(saved),
+                  );
+                },
+              ),
+            ),
           // Category chips
           SizedBox(
             height: 50,
@@ -131,20 +171,29 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   }
 
   void _showFilters() {
+    final minCtrl = TextEditingController(
+        text: _minPrice != null ? _minPrice!.toStringAsFixed(0) : '');
+    final maxCtrl = TextEditingController(
+        text: _maxPrice != null ? _maxPrice!.toStringAsFixed(0) : '');
+
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Sort by', style: Theme.of(context).textTheme.headlineMedium),
+            Text('Sort & Price Filter',
+                style: Theme.of(context).textTheme.headlineMedium),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 {'value': 'newest', 'label': 'Newest'},
                 {'value': 'ending_soon', 'label': 'Ending Soon'},
@@ -155,14 +204,72 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                 selected: _sortBy == s['value'],
                 onSelected: (_) {
                   setState(() => _sortBy = s['value']!);
-                  Navigator.pop(context);
+                  Navigator.pop(ctx);
                 },
                 selectedColor: AppTheme.primaryOrange,
                 labelStyle: TextStyle(
                     color: _sortBy == s['value'] ? Colors.white : null),
               )).toList(),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            Text('Price Range (\$)',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: minCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Min \$',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: maxCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Max \$',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      setState(() {
+                        _minPrice = null;
+                        _maxPrice = null;
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('Clear Price'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      setState(() {
+                        _minPrice = double.tryParse(minCtrl.text.trim());
+                        _maxPrice = double.tryParse(maxCtrl.text.trim());
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('Apply'),
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),

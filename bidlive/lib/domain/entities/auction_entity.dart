@@ -26,6 +26,7 @@ class AuctionEntity extends Equatable {
   final DateTime endTime;
   final AuctionStatus status;
   final String? location;
+  final Map<String, String> specifications;
   final DateTime createdAt;
 
   const AuctionEntity({
@@ -49,6 +50,7 @@ class AuctionEntity extends Equatable {
     required this.endTime,
     required this.status,
     this.location,
+    this.specifications = const {},
     required this.createdAt,
   });
 

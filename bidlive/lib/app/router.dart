@@ -26,21 +26,22 @@ final routerProvider = Provider<GoRouter>((ref) {
       final hasError = authState.hasError;
       final path = state.uri.path;
 
-      // If still loading and already on splash, stay there
-      if (isLoading && path == '/splash') return null;
-      // If loading finished or errored, redirect away from splash
-      if (!isLoading && path == '/splash') {
-        return isLoggedIn ? '/' : '/login';
+      // While Firebase Auth is restoring the saved session, stay on /splash
+      // instead of prematurely redirecting a signed-in user to /login.
+      if (isLoading) {
+        return path == '/splash' ? null : '/splash';
       }
-      if (hasError && path == '/splash') return '/login';
+
+      // If loading finished or errored, redirect away from splash
+      if (path == '/splash') {
+        return (isLoggedIn && !hasError) ? '/' : '/login';
+      }
 
       final authRoutes = ['/login', '/register', '/forgot-password', '/splash'];
       final isOnAuthRoute = authRoutes.contains(path);
 
       if (!isLoggedIn && !isOnAuthRoute) return '/login';
       if (isLoggedIn && isOnAuthRoute) return '/';
-
-
 
       return null;
     },

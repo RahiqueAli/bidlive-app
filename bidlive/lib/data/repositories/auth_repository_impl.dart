@@ -1,6 +1,7 @@
 // lib/data/repositories/auth_repository_impl.dart
 
 import 'package:dartz/dartz.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -27,15 +28,26 @@ class AuthRepositoryImpl implements AuthRepository {
   Stream<UserEntity?> get authStateChanges {
     return _auth.authStateChanges().asyncMap((user) async {
       if (user == null) return null;
+      final fallbackUser = UserModel(
+        uid: user.uid,
+        name: user.displayName ?? user.email?.split('@').first ?? 'User',
+        email: user.email ?? '',
+        avatarUrl: user.photoURL,
+        role: UserRole.bidder,
+        walletBalance: 0.0,
+        rating: 0.0,
+        reviewCount: 0,
+        createdAt: DateTime.now(),
+      );
       try {
-        final doc = await _firestore
-            .collection(AppConstants.usersCollection)
-            .doc(user.uid)
-            .get();
+        final docRef =
+            _firestore.collection(AppConstants.usersCollection).doc(user.uid);
+        final doc = await docRef.get();
         if (doc.exists) return UserModel.fromFirestore(doc);
-        return null;
+        await docRef.set(fallbackUser.toFirestore());
+        return fallbackUser;
       } catch (_) {
-        return null;
+        return fallbackUser;
       }
     });
   }
@@ -93,16 +105,26 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<Either<Failure, UserEntity>> signInWithGoogle() async {
     try {
-      final googleUser = await _googleSignIn.signIn();
-      if (googleUser == null) {
-        return const Left(AuthFailure('Google sign-in cancelled'));
+      final UserCredential cred;
+      String? fallbackName;
+
+      if (kIsWeb) {
+        final provider = GoogleAuthProvider();
+        cred = await _auth.signInWithPopup(provider);
+      } else {
+        final googleUser = await _googleSignIn.signIn();
+        if (googleUser == null) {
+          return const Left(AuthFailure('Google sign-in cancelled'));
+        }
+        fallbackName = googleUser.displayName;
+        final googleAuth = await googleUser.authentication;
+        final credential = GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        cred = await _auth.signInWithCredential(credential);
       }
-      final googleAuth = await googleUser.authentication;
-      final credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
-      final cred = await _auth.signInWithCredential(credential);
+
       final uid = cred.user!.uid;
 
       // Create user doc if new
@@ -114,7 +136,7 @@ class AuthRepositoryImpl implements AuthRepository {
       if (!doc.exists) {
         final user = UserModel(
           uid: uid,
-          name: cred.user!.displayName ?? googleUser.displayName ?? 'User',
+          name: cred.user!.displayName ?? fallbackName ?? 'User',
           email: cred.user!.email ?? '',
           avatarUrl: cred.user!.photoURL,
           role: UserRole.bidder,
@@ -134,17 +156,21 @@ class AuthRepositoryImpl implements AuthRepository {
     } on FirebaseAuthException catch (e) {
       return Left(AuthFailure(_mapAuthError(e.code)));
     } catch (e) {
-      return Left(AuthFailure('Google sign-in failed'));
+      return Left(AuthFailure('Google sign-in failed: $e'));
     }
   }
 
   @override
   Future<Either<Failure, void>> signOut() async {
     try {
-      await Future.wait([_auth.signOut(), _googleSignIn.signOut()]);
+      if (kIsWeb) {
+        await _auth.signOut();
+      } else {
+        await Future.wait([_auth.signOut(), _googleSignIn.signOut()]);
+      }
       return const Right(null);
     } catch (e) {
-      return Left(AuthFailure('Sign out failed'));
+      return const Left(AuthFailure('Sign out failed'));
     }
   }
 

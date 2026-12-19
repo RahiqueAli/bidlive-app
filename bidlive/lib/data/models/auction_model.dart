@@ -25,11 +25,16 @@ class AuctionModel extends AuctionEntity {
     required super.endTime,
     required super.status,
     super.location,
+    super.specifications = const {},
     required super.createdAt,
   });
 
   factory AuctionModel.fromFirestore(DocumentSnapshot doc) {
     final d = doc.data() as Map<String, dynamic>;
+    final rawSpecs = d['specifications'];
+    final specs = rawSpecs is Map
+        ? rawSpecs.map((k, v) => MapEntry(k.toString(), v.toString()))
+        : <String, String>{};
     return AuctionModel(
       auctionId: doc.id,
       sellerId: d['sellerId'] ?? '',
@@ -51,6 +56,7 @@ class AuctionModel extends AuctionEntity {
       endTime: (d['endTime'] as Timestamp).toDate(),
       status: _statusFromString(d['status'] ?? 'scheduled'),
       location: d['location'],
+      specifications: specs,
       createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
@@ -75,6 +81,7 @@ class AuctionModel extends AuctionEntity {
     'endTime': Timestamp.fromDate(endTime),
     'status': _statusToString(status),
     'location': location,
+    if (specifications.isNotEmpty) 'specifications': specifications,
     'createdAt': Timestamp.fromDate(createdAt),
   };
 

@@ -137,6 +137,70 @@ final auctionBidsProvider = StreamProvider.family<List<dynamic>, String>((ref, a
   return ref.watch(auctionRepositoryProvider).getAuctionBids(auctionId);
 });
 
+final auctionCommentsProvider =
+    StreamProvider.family<List<Map<String, dynamic>>, String>((ref, auctionId) {
+  return ref.watch(auctionRepositoryProvider).getAuctionComments(auctionId);
+});
+
+final auctionOffersProvider =
+    StreamProvider.family<List<Map<String, dynamic>>, String>((ref, auctionId) {
+  return ref.watch(auctionRepositoryProvider).getAuctionOffers(auctionId);
+});
+
+final userByIdProvider =
+    FutureProvider.family<UserEntity?, String>((ref, uid) async {
+  final res = await ref.watch(userRepositoryProvider).getUserById(uid);
+  return res.fold((_) => null, (u) => u);
+});
+
+final homeSortProvider = StateProvider<String>((ref) => 'ending_soon');
+
+final savedSearchesProvider =
+    StateNotifierProvider<SavedSearchesNotifier, List<String>>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return SavedSearchesNotifier(prefs);
+});
+
+class SavedSearchesNotifier extends StateNotifier<List<String>> {
+  final SharedPreferences _prefs;
+  static const _key = 'saved_searches';
+
+  SavedSearchesNotifier(this._prefs) : super(_prefs.getStringList(_key) ?? []);
+
+  void save(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final next = [trimmed, ...state.where((q) => q != trimmed)].take(8).toList();
+    state = next;
+    _prefs.setStringList(_key, next);
+  }
+
+  void remove(String query) {
+    final next = state.where((q) => q != query).toList();
+    state = next;
+    _prefs.setStringList(_key, next);
+  }
+}
+
+final recentlyViewedIdsProvider =
+    StateNotifierProvider<RecentlyViewedNotifier, List<String>>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return RecentlyViewedNotifier(prefs);
+});
+
+class RecentlyViewedNotifier extends StateNotifier<List<String>> {
+  final SharedPreferences _prefs;
+  static const _key = 'recently_viewed_ids';
+
+  RecentlyViewedNotifier(this._prefs) : super(_prefs.getStringList(_key) ?? []);
+
+  void record(String auctionId) {
+    final next = [auctionId, ...state.where((id) => id != auctionId)].take(10).toList();
+    state = next;
+    _prefs.setStringList(_key, next);
+  }
+}
+
 final sellerAuctionsProvider = StreamProvider.family<List<AuctionEntity>, String>((ref, sellerId) {
   return ref.watch(auctionRepositoryProvider).getSellerAuctions(sellerId);
 });

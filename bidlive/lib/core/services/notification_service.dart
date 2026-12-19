@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 
@@ -10,6 +11,8 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   Future<void> init() async {
+    if (kIsWeb) return;
+
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
 
@@ -35,6 +38,8 @@ class NotificationService {
     required double amount,
     required String auctionTitle,
   }) async {
+    if (kIsWeb) return;
+
     final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
     
     const AndroidNotificationDetails androidPlatformChannelSpecifics =

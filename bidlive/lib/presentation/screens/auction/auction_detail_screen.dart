@@ -8,6 +8,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/bid_rules.dart';
 import '../../../domain/entities/auction_entity.dart';
 import '../../providers/app_providers.dart';
 import '../../../core/services/notification_service.dart';
@@ -25,11 +26,22 @@ class AuctionDetailScreen extends ConsumerStatefulWidget {
 class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
   int _currentImageIndex = 0;
   bool _isInWatchlist = false;
+  final _commentCtrl = TextEditingController();
+  bool _postingComment = false;
+
+  @override
+  void dispose() {
+    _commentCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     _loadWatchlistState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(recentlyViewedIdsProvider.notifier).record(widget.auctionId);
+    });
   }
 
   Future<void> _loadWatchlistState() async {
@@ -198,12 +210,82 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
 
                     const SizedBox(height: 20),
 
-                    // Auction details
-                    _DetailRow(
-                      icon: Icons.person_outline,
-                      label: 'Seller',
-                      value: auction.sellerName,
+                    // Item Specifications & IPL Bidding Rules
+                    Text('Lot Specifications & Bid Tier',
+                        style: Theme.of(context).textTheme.headlineMedium),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        _SpecCard(
+                          icon: Icons.category_outlined,
+                          label: 'Category',
+                          value: auction.category,
+                        ),
+                        _SpecCard(
+                          icon: Icons.verified_outlined,
+                          label: 'Condition',
+                          value: auction.conditionLabel,
+                        ),
+                        _SpecCard(
+                          icon: Icons.trending_up,
+                          label: 'IPL Bid Step',
+                          value: BidRules.tierLabel(auction.currentBid),
+                        ),
+                        _SpecCard(
+                          icon: Icons.shield_outlined,
+                          label: 'Reserve Status',
+                          value: auction.reservePrice == null
+                              ? 'No Reserve'
+                              : (auction.reserveMet ? 'Reserve Met ✓' : 'Reserve Active'),
+                        ),
+                        _SpecCard(
+                          icon: Icons.payments_outlined,
+                          label: 'Starting Price',
+                          value: currency.format(auction.startingBid),
+                        ),
+                        if (auction.location != null)
+                          _SpecCard(
+                            icon: Icons.location_on_outlined,
+                            label: 'Origin',
+                            value: auction.location!,
+                          ),
+                        ...auction.specifications.entries.map(
+                          (e) => _SpecCard(
+                            icon: Icons.info_outline,
+                            label: e.key,
+                            value: e.value,
+                          ),
+                        ),
+                      ],
                     ),
+
+                    const SizedBox(height: 20),
+
+                    // Auction details
+                    ref.watch(userByIdProvider(auction.sellerId)).when(
+                          loading: () => _DetailRow(
+                            icon: Icons.person_outline,
+                            label: 'Seller',
+                            value: auction.sellerName,
+                          ),
+                          error: (_, __) => _DetailRow(
+                            icon: Icons.person_outline,
+                            label: 'Seller',
+                            value: auction.sellerName,
+                          ),
+                          data: (seller) {
+                            final ratingText = seller != null && seller.reviewCount > 0
+                                ? ' • ★ ${seller.rating.toStringAsFixed(1)} (${seller.reviewCount})'
+                                : ' • Verified Seller ★';
+                            return _DetailRow(
+                              icon: Icons.person_outline,
+                              label: 'Seller',
+                              value: '${auction.sellerName}$ratingText',
+                            );
+                          },
+                        ),
                     if (auction.location != null)
                       _DetailRow(
                         icon: Icons.location_on_outlined,
@@ -223,7 +305,12 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                         valueColor: AppTheme.success,
                       ),
 
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
+
+                    // Reserve & Buy Now Momentum + Buyer Trust Card (Catawiki / eBay / StockX style)
+                    _MomentumAndTrustCard(auction: auction),
+
+                    const SizedBox(height: 20),
 
                     // Bid history
                     Text('Bid History',
@@ -245,6 +332,164 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                                   .toList(),
                             ),
                     ),
+
+                    const SizedBox(height: 24),
+
+                    // Offers (Make an Offer - eBay style)
+                    _OffersSection(
+                      auction: auction,
+                      isSeller: ref.watch(currentUserProvider).value?.uid ==
+                          auction.sellerId,
+                    ),
+
+                    const SizedBox(height: 24),
+
+                    // Live Lot Q&A / Comments (Bring a Trailer style)
+                    Text('Live Lot Q&A & Comments',
+                        style: Theme.of(context).textTheme.headlineMedium),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Ask the seller about condition, authenticity, or shipping before bidding.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final q in const [
+                            'Box & papers included?',
+                            'Any visible scratches?',
+                            'Shipping timeline?',
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ActionChip(
+                                label: Text(q, style: const TextStyle(fontSize: 11)),
+                                onPressed: () => _commentCtrl.text = q,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _commentCtrl,
+                            decoration: const InputDecoration(
+                              hintText: 'Ask a question or post a comment...',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          onPressed: _postingComment
+                              ? null
+                              : () => _postComment(auction.auctionId),
+                          icon: _postingComment
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.send, size: 18),
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppTheme.primaryOrange,
+                            foregroundColor: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ref.watch(auctionCommentsProvider(widget.auctionId)).when(
+                          loading: () => const SizedBox.shrink(),
+                          error: (_, __) => const Text('Could not load comments'),
+                          data: (comments) {
+                            if (comments.isEmpty) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                child: Text(
+                                  'No questions yet. Start the conversation!',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              );
+                            }
+                            return Column(
+                              children: comments.take(10).map((c) {
+                                final isSellerComment = c['isSeller'] == true;
+                                final ts = c['timestamp'] as DateTime;
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).cardTheme.color,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isSellerComment
+                                          ? AppTheme.primaryOrange.withOpacity(0.4)
+                                          : Theme.of(context)
+                                              .dividerColor
+                                              .withOpacity(0.12),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(
+                                            c['userName'] as String,
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12),
+                                          ),
+                                          if (isSellerComment) ...[
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: AppTheme.primaryOrange,
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: const Text(
+                                                'SELLER',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                          const Spacer(),
+                                          Text(
+                                            DateFormat('MMM d • h:mm a').format(ts),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        c['text'] as String,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            );
+                          },
+                        ),
 
                     const SizedBox(height: 100), // Bottom padding for the fixed button
                   ],
@@ -279,9 +524,21 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                 children: [
                   Expanded(
                     child: PrimaryButton(
-                      label: 'Place Bid — min ${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(auction.currentBid + 1)}',
+                      label:
+                          'Raise Paddle • ${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(BidRules.minimumNextBid(auction.currentBid))} (+${NumberFormat.currency(symbol: '\$', decimalDigits: 0).format(BidRules.nextIncrement(auction.currentBid))})',
                       onPressed: () => _showBidSheet(context, auction),
                       isFullWidth: true,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.outlined(
+                    tooltip: 'Make an Offer',
+                    onPressed: () => _showMakeOfferSheet(context, auction),
+                    icon: const Icon(Icons.handshake_outlined),
+                    style: IconButton.styleFrom(
+                      side: const BorderSide(color: AppTheme.primaryOrange),
+                      foregroundColor: AppTheme.primaryOrange,
+                      padding: const EdgeInsets.all(14),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -337,6 +594,23 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
           return const SizedBox.shrink();
         },
       ),
+    );
+  }
+
+  Future<void> _postComment(String auctionId) async {
+    final text = _commentCtrl.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _postingComment = true);
+    final result = await ref
+        .read(auctionRepositoryProvider)
+        .addAuctionComment(auctionId, text);
+    if (!mounted) return;
+    setState(() => _postingComment = false);
+    result.fold(
+      (f) => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(f.message), backgroundColor: AppTheme.error),
+      ),
+      (_) => _commentCtrl.clear(),
     );
   }
 
@@ -418,6 +692,110 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
         SnackBar(
           content: Text('Purchased "${auction.title}" for ${currency.format(buyPrice)}! 🎉'),
           backgroundColor: AppTheme.success,
+        ),
+      ),
+    );
+  }
+
+  void _showMakeOfferSheet(BuildContext context, AuctionEntity auction) {
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+    final offerCtrl =
+        TextEditingController(text: auction.currentBid.toStringAsFixed(0));
+    final noteCtrl = TextEditingController();
+    bool isLoading = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+              20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Make an Offer 🤝',
+                  style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 6),
+              Text(
+                'Propose a price directly to ${auction.sellerName}. If accepted, the item is yours immediately.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: offerCtrl,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineLarge
+                    ?.copyWith(color: AppTheme.primaryOrange),
+                decoration: InputDecoration(
+                  prefixText: '\$ ',
+                  labelText: 'Offer Amount',
+                  helperText:
+                      'Current bid: ${currency.format(auction.currentBid)}',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: noteCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Note to seller (optional)',
+                  hintText: 'e.g. Ready to pay immediately via wallet',
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: isLoading
+                      ? null
+                      : () async {
+                          final amount = double.tryParse(offerCtrl.text) ?? 0;
+                          if (amount <= 0) return;
+                          setModalState(() => isLoading = true);
+                          final result = await ref
+                              .read(auctionRepositoryProvider)
+                              .makeOffer(
+                                auction.auctionId,
+                                amount,
+                                note: noteCtrl.text,
+                              );
+                          setModalState(() => isLoading = false);
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          result.fold(
+                            (f) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(f.message),
+                                  backgroundColor: AppTheme.error),
+                            ),
+                            (_) => ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                    'Offer of ${currency.format(amount)} sent to seller! 🤝'),
+                                backgroundColor: AppTheme.success,
+                              ),
+                            ),
+                          );
+                        },
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2))
+                      : const Text('Send Offer'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -523,7 +901,9 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
 
   void _showBidSheet(BuildContext context, AuctionEntity auction) {
     final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
-    final minBid = auction.currentBid + 1;
+    final step = BidRules.nextIncrement(auction.currentBid);
+    final minBid = BidRules.minimumNextBid(auction.currentBid);
+    final quickOptions = BidRules.quickBidOptions(auction.currentBid);
     final controller = TextEditingController(text: minBid.toStringAsFixed(0));
     bool isLoading = false;
 
@@ -551,11 +931,13 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-              Text('Place Your Bid',
+              Text('Raise Your Paddle (IPL Tier)',
                   style: Theme.of(context).textTheme.headlineMedium),
               const SizedBox(height: 4),
-              Text('Current bid: ${currency.format(auction.currentBid)}',
-                  style: Theme.of(context).textTheme.bodyMedium),
+              Text(
+                'Current bid: ${currency.format(auction.currentBid)} • Step: +${currency.format(step)} (${BidRules.tierLabel(auction.currentBid)})',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
               const SizedBox(height: 20),
               TextFormField(
                 controller: controller,
@@ -573,10 +955,10 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
               ),
               const SizedBox(height: 20),
 
-              // Quick bid increments
+              // Quick bid increments (IPL tier multiples)
               Wrap(
                 spacing: 8,
-                children: [minBid, minBid + 5, minBid + 10, minBid + 25]
+                children: quickOptions
                     .map((amount) => ActionChip(
                           label: Text(currency.format(amount)),
                           onPressed: () =>
@@ -720,8 +1102,9 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
               
               Wrap(
                 spacing: 8,
-                children: [1, 3, 5, 7].map((days) => ChoiceChip(
-                  label: Text('$days Days'),
+                runSpacing: 8,
+                children: [1, 3, 5, 7, 30].map((days) => ChoiceChip(
+                  label: Text(days == 30 ? '1 Month (30d)' : '$days Days'),
                   selected: selectedDays == days,
                   onSelected: (selected) {
                     if (selected) setModalState(() => selectedDays = days);
@@ -774,6 +1157,233 @@ class _AuctionDetailScreenState extends ConsumerState<AuctionDetailScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _OffersSection extends ConsumerWidget {
+  final AuctionEntity auction;
+  final bool isSeller;
+
+  const _OffersSection({required this.auction, required this.isSeller});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final offersAsync = ref.watch(auctionOffersProvider(auction.auctionId));
+    final currency = NumberFormat.currency(symbol: '\$', decimalDigits: 0);
+
+    return offersAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (offers) {
+        if (offers.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Recent Offers',
+                style: Theme.of(context).textTheme.headlineMedium),
+            const SizedBox(height: 10),
+            ...offers.take(5).map((o) {
+              final status = o['status'] as String;
+              final amount = (o['amount'] as num).toDouble();
+              final statusColor = status == 'accepted'
+                  ? AppTheme.success
+                  : status == 'declined'
+                      ? AppTheme.error
+                      : AppTheme.warning;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardTheme.color,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: statusColor.withOpacity(0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${o['buyerName']} offered ${currency.format(amount)}',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                          if ((o['note'] as String).isNotEmpty)
+                            Text(o['note'] as String,
+                                style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ),
+                    if (isSeller && status == 'pending' && auction.isLive) ...[
+                      TextButton(
+                        onPressed: () => ref
+                            .read(auctionRepositoryProvider)
+                            .respondToOffer(
+                                auction.auctionId, o['id'] as String, false),
+                        child: const Text('Decline',
+                            style: TextStyle(color: AppTheme.error)),
+                      ),
+                      ElevatedButton(
+                        onPressed: () => ref
+                            .read(auctionRepositoryProvider)
+                            .respondToOffer(
+                                auction.auctionId, o['id'] as String, true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.success,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                        ),
+                        child: const Text('Accept'),
+                      ),
+                    ] else
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: statusColor.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          status.toUpperCase(),
+                          style: TextStyle(
+                            color: statusColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MomentumAndTrustCard extends StatelessWidget {
+  final AuctionEntity auction;
+  const _MomentumAndTrustCard({required this.auction});
+
+  @override
+  Widget build(BuildContext context) {
+    final buyNow = auction.buyItNowPrice;
+    final savingsPct = (buyNow != null && buyNow > auction.currentBid && buyNow > 0)
+        ? (((buyNow - auction.currentBid) / buyNow) * 100).round()
+        : null;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppTheme.success.withOpacity(0.28),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified_user_outlined,
+                  color: AppTheme.success, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'BidLive Escrow & Anti-Sniping Protected',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '• Instant outbid wallet release • +30s anti-sniping timer extension • IPL tiered bid steps',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (savingsPct != null && savingsPct > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppTheme.success.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '💡 Current bid is $savingsPct% below the Buy It Now price',
+                style: const TextStyle(
+                  color: AppTheme.success,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SpecCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _SpecCard({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 162,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Theme.of(context).dividerColor.withOpacity(0.14),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: AppTheme.primaryOrange),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }
